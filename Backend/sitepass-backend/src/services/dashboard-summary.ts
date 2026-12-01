@@ -31,10 +31,21 @@ export async function dashboardSummary(siteIds: string[], availableSiteIds = sit
   const today = days[6];
   const currentWeek = currentWeekRange(now);
   const scope = { siteId: { in: siteIds } };
+  const employeeScope = {
+    archivedAt: null,
+    siteAccesses: {
+      some: {
+        siteId: { in: siteIds },
+        revokedAt: null,
+        startsAt: { lte: now },
+        OR: [{ endsAt: null }, { endsAt: { gt: now } }],
+      },
+    },
+  };
   const todayRange = { gte: today.start, lt: today.end };
   // A single consistent snapshot; bounded database counts, never full history downloads.
   return prisma.$transaction(async (tx) => {
-    const sites = await tx.constructionSite.findMany({ where: { id: { in: availableSiteIds } }, select: { id: true, name: true, siteCode: true, isActive: true }, orderBy: { name: "asc" } });
+    const sites = await tx.constructionSite.findMany({ where: { id: { in: availableSiteIds }, deletedAt: null }, select: { id: true, name: true, siteCode: true, isActive: true }, orderBy: { name: "asc" } });
     const site = siteIds.length === 1 ? sites.find((item) => item.id === siteIds[0]) || null : null;
     const checkedInEmployees = await tx.attendanceRecord.count({ where: { ...scope, status: "OPEN" } });
     const checkedInVisitors = await tx.visitorVisit.count({ where: { ...scope, visitStatus: "CHECKED_IN" } });
@@ -56,8 +67,10 @@ export async function dashboardSummary(siteIds: string[], availableSiteIds = sit
     const exitsByDate = new Map(exits.map(row => [row.date, Number(row.total)]));
     const accessOverview = days.map(day => ({ date: day.date, entries: entriesByDate.get(day.date) ?? 0, exits: exitsByDate.get(day.date) ?? 0 }));
     // Retain legacy response fields for existing API consumers, without displaying approval metrics.
-    const totalEmployees = await tx.employee.count({ where: scope });
-    const activeEmployees = await tx.employee.count({ where: { ...scope, isActive: true } });
+    // Match the employee directory: archived employees are historical records,
+    // not current employees, and multi-site access determines a site's roster.
+    const totalEmployees = await tx.employee.count({ where: employeeScope });
+    const activeEmployees = await tx.employee.count({ where: { ...employeeScope, isActive: true } });
     const pendingVisitorApprovals = await tx.visitorVisit.count({ where: { ...scope, approvalStatus: "PENDING" } });
     const todayVisitorEntries = await tx.visitorVisit.count({ where: { ...scope, entryTime: todayRange } });
     const todayVisitorExits = await tx.visitorVisit.count({ where: { ...scope, exitTime: todayRange } });

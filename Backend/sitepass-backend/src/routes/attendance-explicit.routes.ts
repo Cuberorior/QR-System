@@ -37,16 +37,17 @@ async function supportContact(siteId: string) {
 async function handleAttendance(req: any, res: any, forcedAction?: "ENTRY" | "EXIT") {
   const parsed = requestSchema.safeParse(req.body); if (!parsed.success) return res.status(400).json({ success: false, message: "Invalid attendance verification request." }); const action = forcedAction || parsed.data.action; if (!action) return res.status(400).json({ success: false, message: "An explicit attendance action is required." }); const { siteCode, employeeCode, accessCode, verificationToken, safetyToken } = parsed.data;
   try {
-    const site = await prisma.constructionSite.findUnique({ where: { siteCode }, select: { id: true, siteCode: true, isActive: true, geofencingEnabled: true } }); if (!site || !site.isActive) return res.status(404).json({ success: false, message: "Construction site not found or inactive." });
-    const employee = await prisma.employee.findFirst({ where: { employeeCode: { in: employeeCodeCandidates(employeeCode) }, siteId: site.id, archivedAt: null }, select: { id: true, employeeCode: true, fullName: true, accessCodeHash: true, isActive: true } }); const matches = employee ? await bcrypt.compare(accessCode, employee.accessCodeHash) : false; if (!employee || !employee.isActive || !matches) return res.status(401).json({ success: false, message: "Employee verification failed." });
+    const site = await prisma.constructionSite.findFirst({ where: { siteCode, deletedAt: null }, select: { id: true, siteCode: true, isActive: true, geofencingEnabled: true } }); if (!site || !site.isActive) return res.status(404).json({ success: false, message: "Construction site not found or inactive." });
+    const employee = await prisma.employee.findFirst({ where: { employeeCode: { in: employeeCodeCandidates(employeeCode) }, archivedAt: null }, select: { id: true, employeeCode: true, fullName: true, accessCodeHash: true, isActive: true } }); const matches = employee ? await bcrypt.compare(accessCode, employee.accessCodeHash) : false; if (!employee || !employee.isActive || !matches) return res.status(401).json({ success: false, message: "Employee verification failed." });
     // Commit overdue exits even if the subsequent scan fails validation.
     await expireOpenAttendance(new Date(), { employeeId: employee.id, siteId: site.id });
     const result = await prisma.$transaction(async tx => {
       const authoritativeSite = await tx.constructionSite.findUnique({ where: { id: site.id }, select: { geofencingEnabled: true } }); if (!authoritativeSite) throw new VerificationFailure("Construction site not found.", 404);
       await tx.$queryRaw`SELECT id FROM Employee WHERE id = ${employee.id} FOR UPDATE`;
-      const currentEmployee = await tx.employee.findUnique({ where: { id: employee.id }, select: { isActive: true, archivedAt: true } });
-      if (!currentEmployee?.isActive || currentEmployee.archivedAt) throw new VerificationFailure("Employee verification failed.");
       const now = new Date();
+      const currentEmployee = await tx.employee.findUnique({ where: { id: employee.id }, select: { isActive: true, archivedAt: true, siteAccesses: { where: { siteId: site.id, revokedAt: null, startsAt: { lte: now }, OR: [{ endsAt: null }, { endsAt: { gt: now } }] }, select: { id: true } } } });
+      if (!currentEmployee?.isActive || currentEmployee.archivedAt) throw new VerificationFailure("Employee verification failed.");
+      if (currentEmployee.siteAccesses.length === 0) throw new VerificationFailure("Employee is not authorized for this construction site.", 403);
       const workerId = action === "ENTRY" ? await tx.employeeDocument.findFirst({ where: { employeeId: employee.id, documentType: "WORKER_ID" }, orderBy: [{ createdAt: "desc" }, { id: "desc" }], select: { expiresAt: true } }) : null;
       const workerIdExpiry = workerIdExpiryStatus(workerId?.expiresAt ?? null, now);
       if (action === "ENTRY") {

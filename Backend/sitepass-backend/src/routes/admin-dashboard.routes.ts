@@ -10,10 +10,10 @@ const router = Router(); router.use(requireAdmin);
 router.get("/", async (req, res) => {
   const requestedSiteCode = typeof req.query.siteCode === "string" ? req.query.siteCode.trim() : "";
   const authorized = await authorizedSiteIds(req.admin!.sub, req.admin!.role);
-  const availableSiteIds = authorized ?? (await prisma.constructionSite.findMany({ select: { id: true } })).map((site) => site.id);
+  const availableSiteIds = authorized ?? (await prisma.constructionSite.findMany({ where: { deletedAt: null }, select: { id: true } })).map((site) => site.id);
   let siteIds = availableSiteIds;
   if (requestedSiteCode) {
-    const site = await prisma.constructionSite.findUnique({ where: { siteCode: requestedSiteCode }, select: { id: true } });
+    const site = await prisma.constructionSite.findFirst({ where: { siteCode: requestedSiteCode, deletedAt: null }, select: { id: true } });
     if (!site || (authorized && !authorized.includes(site.id))) return res.status(404).json({ success: false, message: "Construction site not found or not authorized." });
     siteIds = [site.id];
   }

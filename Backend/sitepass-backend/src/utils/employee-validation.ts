@@ -29,6 +29,14 @@ const address = z.string().trim().max(500, 'Address must be 500 characters or fe
 export const createEmployeeSchema = z.object({
   fullName, email, phone, address,
   siteCode: z.string().trim().min(1, 'Choose a construction site.').max(100, 'Construction site code is too long.'),
+  siteCodes: z.array(z.string().trim().min(1).max(100)).min(1).optional(),
 }).strict();
-export const updateEmployeeSchema = z.object({ fullName: fullName.optional(), email: email.optional(), phone, address, isActive: z.boolean().optional() })
+export const updateEmployeeSchema = z.object({
+  fullName: fullName.optional(), email: email.optional(), phone, address,
+  // A deleted site deliberately leaves its employees unassigned.  An administrator
+  // can later assign one or more active sites, including a new primary site.
+  primarySiteCode: z.string().trim().min(1).max(100).nullable().optional(),
+  siteCodes: z.array(z.string().trim().min(1).max(100)).optional(),
+  isActive: z.boolean().optional(),
+})
   .strict().refine(value => Object.keys(value).length > 0, 'Provide at least one employee field to update.');

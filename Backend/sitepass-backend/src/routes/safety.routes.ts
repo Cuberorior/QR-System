@@ -24,7 +24,7 @@ const schema = z.object({
 router.post("/safety-declarations", submitLimit, async (req, res) => {
   const parsed = schema.safeParse(req.body);
   if (!parsed.success) return res.status(422).json({ success: false, message: "Every safety requirement must be confirmed before continuing.", errors: parsed.error.issues });
-  const site = await prisma.constructionSite.findUnique({ where: { siteCode: parsed.data.siteCode }, select: { id: true, siteCode: true, isActive: true, geofencingEnabled: true } });
+  const site = await prisma.constructionSite.findFirst({ where: { siteCode: parsed.data.siteCode, deletedAt: null }, select: { id: true, siteCode: true, isActive: true, geofencingEnabled: true } });
   if (!site?.isActive) return res.status(404).json({ success: false, message: "Construction site not found or inactive." });
   try {
     if (site.geofencingEnabled && !parsed.data.verificationToken) return res.status(401).json({ success: false, message: "Valid location verification is required." });

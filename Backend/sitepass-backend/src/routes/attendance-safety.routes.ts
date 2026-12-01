@@ -16,7 +16,7 @@ const iso = (value: Date | null) => value ? value.toISOString() : null;
 router.post("/verify", verificationRateLimit, async (req, res) => {
   const parsed = requestSchema.safeParse(req.body); if (!parsed.success) return res.status(400).json({ success: false, message: "Invalid attendance verification request." }); const { siteCode, employeeCode, accessCode, verificationToken, safetyToken } = parsed.data;
   try {
-    const site = await prisma.constructionSite.findUnique({ where: { siteCode }, select: { id: true, siteCode: true, isActive: true, geofencingEnabled: true } }); if (!site || !site.isActive) return res.status(404).json({ success: false, message: "Construction site not found or inactive." });
+    const site = await prisma.constructionSite.findFirst({ where: { siteCode, deletedAt: null }, select: { id: true, siteCode: true, isActive: true, geofencingEnabled: true } }); if (!site || !site.isActive) return res.status(404).json({ success: false, message: "Construction site not found or inactive." });
     const employee = await prisma.employee.findFirst({ where: { employeeCode, siteId: site.id, archivedAt: null }, select: { id: true, employeeCode: true, fullName: true, accessCodeHash: true, isActive: true } }); const matches = employee ? await bcrypt.compare(accessCode, employee.accessCodeHash) : false; if (!employee || !employee.isActive || !matches) return res.status(401).json({ success: false, message: "Employee verification failed." });
     const result = await prisma.$transaction(async tx => {
       const authoritativeSite = await tx.constructionSite.findUnique({ where: { id: site.id }, select: { geofencingEnabled: true } }); if (!authoritativeSite) throw new VerificationFailure("Construction site not found.", 404);

@@ -66,7 +66,7 @@ router.get("/:employeeId", async (req, res) => {
   const employee = await prisma.employee.findUnique({ where: { id: req.params.employeeId }, select: { ...publicEmployeeSelect, site: { select: { id: true, siteCode: true, name: true } } } });
   if (!employee) return res.status(404).json({ success: false, message: "Employee not found." });
   const admin = req.admin!;
-  if (!(await canAccessSite(admin.sub, admin.role, employee.siteId))) return res.status(403).json({ success: false, message: "You are not authorized to view this employee." });
+  if (!employee.siteId || !(await canAccessSite(admin.sub, admin.role, employee.siteId))) return res.status(403).json({ success: false, message: "You are not authorized to view this employee." });
   return res.json({ success: true, employee });
 });
 
@@ -76,7 +76,7 @@ router.patch("/:employeeId", async (req, res) => {
   const existing = await prisma.employee.findUnique({ where: { id: req.params.employeeId }, select: { id: true, siteId: true, employeeCode: true } });
   if (!existing) return res.status(404).json({ success: false, message: "Employee not found." });
   const admin = req.admin!;
-  if (!(await canAccessSite(admin.sub, admin.role, existing.siteId))) return res.status(403).json({ success: false, message: "You are not authorized to update this employee." });
+  if (!existing.siteId || !(await canAccessSite(admin.sub, admin.role, existing.siteId))) return res.status(403).json({ success: false, message: "You are not authorized to update this employee." });
   let targetSiteId = existing.siteId;
   let targetSiteCode: string | undefined;
   if (parsed.data.siteCode) {
@@ -104,7 +104,7 @@ router.patch("/:employeeId/status", async (req, res) => {
   const existing = await prisma.employee.findUnique({ where: { id: req.params.employeeId }, select: { id: true, siteId: true, employeeCode: true } });
   if (!existing) return res.status(404).json({ success: false, message: "Employee not found." });
   const admin = req.admin!;
-  if (!(await canAccessSite(admin.sub, admin.role, existing.siteId))) return res.status(403).json({ success: false, message: "You are not authorized to update this employee." });
+  if (!existing.siteId || !(await canAccessSite(admin.sub, admin.role, existing.siteId))) return res.status(403).json({ success: false, message: "You are not authorized to update this employee." });
   const updated = await prisma.$transaction(async (tx) => {
     const result = await tx.employee.update({ where: { id: existing.id }, data: { isActive: parsed.data.isActive }, select: publicEmployeeSelect });
     await tx.auditLog.create({ data: { actorId: admin.sub, actorType: "ADMINISTRATOR", action: parsed.data.isActive ? "EMPLOYEE_ACTIVATED" : "EMPLOYEE_DEACTIVATED", entityType: "Employee", entityId: result.id, details: { employeeCode: result.employeeCode } } });
@@ -119,7 +119,7 @@ router.post("/:employeeId/access-code", async (req, res) => {
   const existing = await prisma.employee.findUnique({ where: { id: req.params.employeeId }, select: { id: true, siteId: true, employeeCode: true } });
   if (!existing) return res.status(404).json({ success: false, message: "Employee not found." });
   const admin = req.admin!;
-  if (!(await canAccessSite(admin.sub, admin.role, existing.siteId))) return res.status(403).json({ success: false, message: "You are not authorized to reset this employee access code." });
+  if (!existing.siteId || !(await canAccessSite(admin.sub, admin.role, existing.siteId))) return res.status(403).json({ success: false, message: "You are not authorized to reset this employee access code." });
   const updated = await prisma.$transaction(async (tx) => {
     const result = await tx.employee.update({ where: { id: existing.id }, data: { accessCodeHash: await bcrypt.hash(parsed.data.accessCode, 12) }, select: publicEmployeeSelect });
     await tx.auditLog.create({ data: { actorId: admin.sub, actorType: "ADMINISTRATOR", action: "EMPLOYEE_ACCESS_CODE_RESET", entityType: "Employee", entityId: result.id, details: { employeeCode: result.employeeCode } } });

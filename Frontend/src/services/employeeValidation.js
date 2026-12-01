@@ -25,13 +25,14 @@ const address = z.string().trim().max(500, 'Address must be 500 characters or fe
 export const createEmployeeSchema = z.object({
   fullName, email, phone, address,
   siteCode: z.string().trim().min(1, 'Choose a construction site.').max(100, 'Construction site code is too long.'),
+  siteCodes: z.array(z.string().trim().min(1)).min(1, 'Choose at least one construction site.').optional(),
 }).strict();
-export const updateEmployeeSchema = z.object({ fullName: fullName.optional(), email: email.optional(), phone, address, isActive: z.boolean().optional() })
+export const updateEmployeeSchema = z.object({ fullName: fullName.optional(), email: email.optional(), phone, address, primarySiteCode: z.string().trim().min(1).nullable().optional(), siteCodes: z.array(z.string().trim().min(1)).optional(), isActive: z.boolean().optional() })
   .strict().refine(value => Object.keys(value).length > 0, 'Provide at least one employee field to update.');
 
 export function validateEmployeeForm(form, sites, editing) {
   const { isActive, ...fields } = form;
-  const result = createEmployeeSchema.safeParse(fields);
+  const result = (editing ? updateEmployeeSchema : createEmployeeSchema).safeParse(editing ? { ...fields, primarySiteCode: form.siteCode || null } : fields);
   const errors = {};
   if (!result.success) for (const issue of result.error.issues) {
     const field = issue.path[0];
@@ -40,5 +41,9 @@ export function validateEmployeeForm(form, sites, editing) {
   if (!editing && form.siteCode && !sites.some(site => site.siteCode === form.siteCode && site.isActive)) {
     errors.siteCode = 'Choose an active construction site.';
   }
-  return { errors, data: result.success ? { ...result.data, phone: normalizeInternationalPhone(result.data.phone) || '' } : null };
+  if (!editing && form.siteCodes !== undefined && !form.siteCodes.length) errors.siteCodes = 'Choose at least one construction site.';
+  if (form.siteCodes !== undefined && form.siteCode && !form.siteCodes.includes(form.siteCode)) errors.siteCodes = 'The primary construction site must remain selected.';
+  if (editing && !form.siteCode && form.siteCodes?.length) errors.siteCode = 'Choose a primary construction site before granting site access.';
+  if (!editing && form.siteCodes?.some(code => !sites.some(site => site.siteCode === code && site.isActive))) errors.siteCodes = 'Choose only active construction sites.';
+  return { errors, data: result.success ? { ...result.data, ...(editing ? { primarySiteCode: form.siteCode || null } : {}), siteCodes: form.siteCodes?.length ? form.siteCodes : [form.siteCode].filter(Boolean), phone: normalizeInternationalPhone(result.data.phone) || '' } : null };
 }

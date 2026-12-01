@@ -10,7 +10,7 @@ import './employees-management.css';
 import './employees-address.css';
 import './employee-documents.css';
 
-const blankForm = { fullName: '', email: '', phone: '', address: '', siteCode: '', isActive: true };
+const blankForm = { fullName: '', email: '', phone: '', address: '', siteCode: '', siteCodes: [], isActive: true };
 const blankDocumentForm = { documentType: 'WORKER_ID', documentName: 'Worker ID', expiresAt: '', file: null };
 const DOCUMENT_LABELS = { WORKER_ID: 'Worker ID', MEDICAL: 'Medical certificate', INSURANCE: 'Insurance', OTHER: 'Other document' };
 
@@ -22,6 +22,7 @@ export default function EmployeesManagement() {
   const [employees, setEmployees] = useState([]);
   const [sites, setSites] = useState([]);
   const [siteCode, setSiteCode] = useState(savedSiteCode);
+  const [includeArchived, setIncludeArchived] = useState(false);
   const [query, setQuery] = useState('');
   const [loading, setLoading] = useState(true);
   const [dialog, setDialog] = useState(null);
@@ -35,13 +36,15 @@ export default function EmployeesManagement() {
   const [deactivateTarget, setDeactivateTarget] = useState(null);
   const [deactivating, setDeactivating] = useState(false);
   const [documentTarget, setDocumentTarget] = useState(null);
+  const [deleteTarget, setDeleteTarget] = useState(null);
+  const [deleting, setDeleting] = useState(false);
   const loadRequest = useRef(0);
 
   const load = async () => {
     const request = ++loadRequest.current;
     setLoading(true);
     try {
-      const [response, siteResponse] = await Promise.all([verificationApi.listEmployees(siteCode), verificationApi.listSites()]);
+      const [response, siteResponse] = await Promise.all([verificationApi.listEmployees(siteCode, includeArchived), verificationApi.listSites()]);
       if (request !== loadRequest.current) return;
       setEmployees(response.data?.employees || []); setSites(siteResponse.data?.sites || []);
     } catch (error) {
@@ -51,7 +54,7 @@ export default function EmployeesManagement() {
     }
   };
 
-  useEffect(() => { load(); }, [siteCode]);
+  useEffect(() => { load(); }, [siteCode, includeArchived]);
 
   const filtered = useMemo(() => {
     const term = query.trim().toLowerCase();
@@ -59,16 +62,20 @@ export default function EmployeesManagement() {
     return employees.filter((employee) => [employee.fullName, employee.employeeCode, employee.email, employee.phone, employee.address].filter(Boolean).join(' ').toLowerCase().includes(term));
   }, [employees, query]);
 
-  const stats = useMemo(() => ({
-    total: employees.length,
-    active: employees.filter((employee) => employee.isActive).length,
-    inactive: employees.filter((employee) => !employee.isActive).length,
-    emailSent: employees.filter((employee) => ['SENT', 'DELIVERED'].includes(employee.emailDelivery?.status)).length,
-  }), [employees]);
+  const stats = useMemo(() => {
+    const currentEmployees = employees.filter((employee) => !employee.archivedAt);
+    return {
+    total: currentEmployees.length,
+    active: currentEmployees.filter((employee) => employee.isActive).length,
+    inactive: currentEmployees.filter((employee) => !employee.isActive).length,
+    emailSent: currentEmployees.filter((employee) => ['SENT', 'DELIVERED'].includes(employee.emailDelivery?.status)).length,
+  };
+  }, [employees]);
 
-  const openCreate = () => { setForm({ ...blankForm, siteCode }); setFormError(''); setSubmitted(false); setDialog('create'); };
+  const openCreate = () => { setForm({ ...blankForm, siteCode, siteCodes: siteCode ? [siteCode] : [] }); setFormError(''); setSubmitted(false); setDialog('create'); };
   const openEdit = (employee) => {
-    setForm({ fullName: employee.fullName || '', email: employee.email || '', phone: employee.phone || '', address: employee.address || '', siteCode: employee.site?.siteCode || '', isActive: employee.isActive });
+    const siteCodes = employee.siteAccesses?.map((access) => access.site?.siteCode).filter(Boolean) || (employee.site?.siteCode ? [employee.site.siteCode] : []);
+    setForm({ fullName: employee.fullName || '', email: employee.email || '', phone: employee.phone || '', address: employee.address || '', siteCode: employee.site?.siteCode || '', siteCodes, isActive: employee.isActive });
     setFormError('');
     setSubmitted(false);
     setDialog(employee);
@@ -82,7 +89,7 @@ export default function EmployeesManagement() {
         const response = await verificationApi.createEmployee(data, globalThis.crypto.randomUUID());
         toast.success(response.data?.message || 'Employee created successfully.');
       } else {
-        const response = await verificationApi.updateEmployee(dialog.id, { fullName: data.fullName, email: data.email, phone: data.phone, address: data.address, isActive: form.isActive });
+        const response = await verificationApi.updateEmployee(dialog.id, { fullName: data.fullName, email: data.email, phone: data.phone, address: data.address, primarySiteCode: data.primarySiteCode, siteCodes: data.siteCodes, isActive: form.isActive });
         toast.success(response.data?.message || 'Employee updated successfully.');
       }
       setDialog(null);
@@ -150,6 +157,18 @@ export default function EmployeesManagement() {
     finally { setArchiving(false); }
   };
 
+  const permanentlyDelete = async () => {
+    if (!deleteTarget) return;
+    setDeleting(true);
+    try {
+      const response = await verificationApi.deleteEmployee(deleteTarget.id);
+      toast.success(response.data?.message || 'Archived employee permanently deleted.');
+      setDeleteTarget(null);
+      await load();
+    } catch (error) { toast.error(apiErrorMessage(error, 'Unable to permanently delete this employee.')); }
+    finally { setDeleting(false); }
+  };
+
   const openDocuments = (employee) => setDocumentTarget({ employee, documents: [], loading: true });
   const closeDocuments = () => setDocumentTarget(null);
   const loadDocuments = async (employeeId) => {
@@ -175,8 +194,8 @@ export default function EmployeesManagement() {
 
     <section className="employee-list-card" aria-labelledby="employee-list-title">
       <div className="employee-list-toolbar">
-        <div><h2 id="employee-list-title">Employee directory</h2><p>Archived employees are hidden from this active directory.</p></div>
-        <div className="flex flex-wrap gap-3 items-center"><label className="min-w-[220px]"><span className="sr-only">Construction site</span><SiteSelector sites={sites} value={siteCode} onChange={setSiteCode}/></label><label className="employee-search"><Search size={17} /><span className="sr-only">Search employees</span><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search name, ID, email, phone, or address" /></label></div>
+        <div><h2 id="employee-list-title">Employee directory</h2><p>{includeArchived ? 'Archived employee records are shown below.' : 'Archived employees are hidden from this active directory.'}</p></div>
+        <div className="flex flex-wrap gap-3 items-center"><label className="min-w-[220px]"><span className="sr-only">Construction site</span><SiteSelector sites={sites} value={siteCode} onChange={setSiteCode}/></label><label className="employee-search"><Search size={17} /><span className="sr-only">Search employees</span><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search name, ID, email, phone, or address" /></label><label className="flex items-center gap-2 whitespace-nowrap text-sm font-semibold text-slate-600"><input type="checkbox" checked={includeArchived} onChange={(event) => setIncludeArchived(event.target.checked)} />Show archived</label></div>
       </div>
       <div className="table-wrap employee-table-wrap">
         {loading ? <TableLoading /> : <table>
@@ -185,19 +204,19 @@ export default function EmployeesManagement() {
           <tbody>
             {filtered.map((employee) => <tr key={employee.id}>
               <td><div className="employee-person"><span className="employee-avatar">{employee.fullName?.slice(0, 2).toUpperCase()}</span><div><b className="employee-text-preview" title={employee.fullName}>{employee.fullName}</b><small>{employee.employeeCode}</small></div></div></td>
-              <td><div className="employee-text-preview" title={employee.site?.name}>{employee.site?.name || <span className="muted">Unavailable</span>}</div></td>
+              <td><div className="employee-text-preview" title={employee.siteAccesses?.map((access) => access.site?.name).filter(Boolean).join(', ') || employee.site?.name}>{employee.siteAccesses?.length ? employee.siteAccesses.map((access) => access.site?.name).filter(Boolean).join(', ') : employee.site?.name || <span className="muted">Unassigned</span>}</div></td>
               <td><div className="employee-text-preview" title={employee.email}>{employee.email || <span className="muted">Not provided</span>}</div></td>
               <td>{employee.phone ? <span className="phone-cell"><Phone size={13} />{employee.phone}</span> : <span className="muted">Not provided</span>}</td>
               <td className="address-cell"><div className="employee-text-preview" title={employee.address}>{employee.address || <span className="muted">Not provided</span>}</div></td>
-              <td><StatusBadge status={employee.isActive ? 'Active' : 'Inactive'} /></td>
+              <td><StatusBadge status={employee.archivedAt ? 'Archived' : employee.isActive ? 'Active' : 'Inactive'} /></td>
               <td><StatusBadge status={emailDeliveryLabel(employee.emailDelivery?.status)} /></td>
-              <td><div className="employee-actions">
+              <td><div className="employee-actions">{employee.archivedAt ? <IconButton label="Permanently delete archived employee" tone="danger" onClick={() => setDeleteTarget(employee)}><Trash2 size={15} /></IconButton> : <>
                 <IconButton label="Edit employee" onClick={() => openEdit(employee)}><Pencil size={15} /></IconButton>
                 <IconButton label="Manage employee documents" onClick={() => openDocuments(employee)}><FileText size={15} /></IconButton>
                 <IconButton label={employee.isActive ? 'Deactivate employee' : 'Activate employee'} onClick={() => requestStatusChange(employee)}><Power size={15} /></IconButton>
                 <IconButton label="Resend credentials" onClick={() => resendCredentials(employee)}><Mail size={15} /></IconButton>
                 <IconButton label="Archive employee" tone="danger" onClick={() => setArchiveTarget(employee)}><Archive size={15} /></IconButton>
-              </div></td>
+              </>}</div></td>
             </tr>)}
             {!filtered.length && <tr><td colSpan="8"><div className="employee-empty"><Users size={26} /><b>{query ? 'No matching employees' : 'No employees yet'}</b><span>{query ? 'Try a different name, ID, email, phone number, or address.' : 'Add an employee to issue their SITEPASS credentials.'}</span></div></td></tr>}
           </tbody>
@@ -209,6 +228,7 @@ export default function EmployeesManagement() {
     {editConfirmation && <EditConfirmationDialog employee={dialog} saving={saving} onCancel={() => !saving && setEditConfirmation(false)} onConfirm={() => { const { data } = validateEmployeeForm(form, sites, true); setEditConfirmation(false); persistEmployee(data); }} />}
     {deactivateTarget && <DeactivateEmployeeDialog employee={deactivateTarget} saving={deactivating} onCancel={() => !deactivating && setDeactivateTarget(null)} onConfirm={deactivate} />}
     {archiveTarget && <ArchiveDialog employee={archiveTarget} saving={archiving} onClose={() => !archiving && setArchiveTarget(null)} onConfirm={archive} />}
+    {deleteTarget && <PermanentDeleteDialog employee={deleteTarget} saving={deleting} onClose={() => !deleting && setDeleteTarget(null)} onConfirm={permanentlyDelete} />}
     {documentTarget && <EmployeeDocumentsDialog employee={documentTarget.employee} documents={documentTarget.documents} loading={documentTarget.loading} onClose={closeDocuments} onReload={() => loadDocuments(documentTarget.employee.id)} />}
   </main>;
 }
@@ -223,7 +243,7 @@ function EmployeeDialog({ editing, sites, form, setForm, submitted, error, savin
   const visibleError = name => (submitted || touched[name]) ? errors[name] : '';
   const field = name => ({
     id: `employee-${name}`, name, value: form[name], disabled: saving,
-    onChange: event => setForm(current => ({ ...current, [name]: event.target.value })),
+    onChange: event => setForm(current => ({ ...current, [name]: event.target.value, ...(name === 'siteCode' ? (event.target.value ? { siteCodes: [...new Set([event.target.value, ...current.siteCodes])] } : { siteCodes: [] }) : {}) })),
     onBlur: () => setTouched(current => ({ ...current, [name]: true })),
     'aria-invalid': Boolean(visibleError(name)),
     'aria-describedby': `employee-${name}-hint${visibleError(name) ? ` employee-${name}-error` : ''}`,
@@ -234,7 +254,8 @@ function EmployeeDialog({ editing, sites, form, setForm, submitted, error, savin
     <form onSubmit={onSave} noValidate className="employee-form">
       <label htmlFor="employee-fullName"><span>Employee name</span><input {...field('fullName')} autoFocus required maxLength={30} autoComplete="name" placeholder="Full name"/><small id="employee-fullName-hint">{form.fullName.length}/30 characters</small>{issue('fullName')}</label>
       <label htmlFor="employee-email"><span>Email address</span><input {...field('email')} required type="email" autoComplete="email" placeholder="name@example.com"/><small id="employee-email-hint">Required for credentials. Maximum 191 characters.</small>{issue('email')}</label>
-      <label htmlFor="employee-siteCode"><span>Construction site</span><select {...field('siteCode')} required disabled={editing || saving}><option value="">Select a site</option>{sites.map(site => <option key={site.id} value={site.siteCode} disabled={!editing && !site.isActive}>{site.name} ({site.siteCode}){!site.isActive ? ' — Inactive' : ''}</option>)}</select><small id="employee-siteCode-hint">{editing ? 'Site assignment is preserved to protect attendance history.' : 'Choose an active construction site.'}</small>{issue('siteCode')}</label>
+      <label htmlFor="employee-siteCode"><span>Construction site</span><select {...field('siteCode')} required={!editing} disabled={saving}><option value="">{editing ? 'Unassigned' : 'Select a site'}</option>{sites.map(site => <option key={site.id} value={site.siteCode} disabled={!site.isActive}>{site.name} ({site.siteCode}){!site.isActive ? ' — Inactive' : ''}</option>)}</select><small id="employee-siteCode-hint">{editing ? 'Choose an active site to reassign this employee, or leave them unassigned.' : 'Choose an active construction site.'}</small>{issue('siteCode')}</label>
+      <fieldset className="employee-site-access-field"><legend>Authorized construction sites</legend><small>Select every site where this employee may use the employee entry QR code.</small><div className="employee-site-access-list">{sites.map(site => { const checked = form.siteCodes.includes(site.siteCode); const isPrimary = site.siteCode === form.siteCode; return <label key={site.id} className={checked ? 'employee-site-access-option selected' : 'employee-site-access-option'}><input type="checkbox" checked={checked} disabled={saving || isPrimary || (!site.isActive && !checked)} onChange={() => setForm(current => ({ ...current, siteCodes: checked ? current.siteCodes.filter(code => code !== site.siteCode) : [...current.siteCodes, site.siteCode] }))}/><span>{site.name}<small>{site.siteCode}{isPrimary ? ' · Primary site' : !site.isActive ? ' · Inactive' : ''}</small></span></label>; })}</div>{issue('siteCodes')}</fieldset>
       <label htmlFor="employee-phone"><span>Phone number <em>Optional</em></span><input {...field('phone')} type="tel" autoComplete="tel" placeholder="+94 757 949 092"/><small id="employee-phone-hint">Use any country code, for example +94 757 949 092 or +44 7700 900123.</small>{issue('phone')}</label>
       <label htmlFor="employee-address" className="employee-address-field"><span>Home address <em>Optional</em></span><textarea {...field('address')} autoComplete="street-address" placeholder="Street, town/city, postcode" rows="3"/><small id="employee-address-hint">{countWords(form.address)}/50 words · {form.address.trim().length}/500 characters</small>{issue('address')}</label>
       {editing && <label className="employee-status-control"><span>Employee status</span><button type="button" disabled={saving} className={form.isActive ? 'status-toggle on' : 'status-toggle'} onClick={() => setForm(current => ({ ...current, isActive: !current.isActive }))} aria-pressed={form.isActive}><span /><b>{form.isActive ? 'Active' : 'Inactive'}</b></button></label>}
@@ -246,6 +267,10 @@ function EmployeeDialog({ editing, sites, form, setForm, submitted, error, savin
 
 function ArchiveDialog({ employee, saving, onClose, onConfirm }) { return <div className="employee-modal-backdrop" role="presentation"><section className="employee-modal archive-modal" role="dialog" aria-modal="true" aria-labelledby="archive-dialog-title">
   <div className="archive-symbol"><Archive size={23} /></div><h2 id="archive-dialog-title">Archive employee?</h2><p><b>{employee.fullName}</b> <span>({employee.employeeCode})</span> will be removed from the active employee directory and will no longer be able to authenticate or check in.</p><p className="archive-note"><CheckCircle2 size={16} />Attendance, safety declarations, delivery history, and audit records will be preserved.</p><div className="employee-modal-footer"><button type="button" className="btn btn-soft" onClick={onClose} disabled={saving}>Cancel</button><button type="button" className="btn archive-confirm" onClick={onConfirm} disabled={saving}>{saving ? 'Archiving…' : 'Archive employee'}</button></div>
+</section></div>; }
+
+function PermanentDeleteDialog({ employee, saving, onClose, onConfirm }) { return <div className="employee-modal-backdrop" role="presentation"><section className="employee-modal archive-modal" role="dialog" aria-modal="true" aria-labelledby="permanent-delete-dialog-title">
+  <div className="archive-symbol"><Trash2 size={23} /></div><h2 id="permanent-delete-dialog-title">Permanently delete archived employee?</h2><p><b>{employee.fullName}</b> <span>({employee.employeeCode})</span> and their credentials, documents, and site access assignments will be permanently removed.</p><p className="archive-note"><AlertTriangle size={16} />This is available only when the employee has no attendance or safety history. It cannot be undone.</p><div className="employee-modal-footer"><button type="button" className="btn btn-soft" onClick={onClose} disabled={saving}>Cancel</button><button type="button" className="btn archive-confirm" onClick={onConfirm} disabled={saving}>{saving ? 'Deleting…' : 'Yes, permanently delete'}</button></div>
 </section></div>; }
 
 function EditConfirmationDialog({ employee, saving, onCancel, onConfirm }) { return <div className="employee-modal-backdrop" role="presentation"><section className="employee-modal archive-modal" role="dialog" aria-modal="true" aria-labelledby="edit-confirmation-title"><div className="archive-symbol"><AlertTriangle size={23} /></div><h2 id="edit-confirmation-title">Save employee changes?</h2><p>Apply the updated details for <b>{employee.fullName}</b> <span>({employee.employeeCode})</span>?</p><div className="employee-modal-footer"><button type="button" className="btn btn-soft" onClick={onCancel} disabled={saving}>Cancel</button><button type="button" className="btn btn-primary" onClick={onConfirm} disabled={saving}>{saving ? 'Saving…' : 'Yes, save changes'}</button></div></section></div>; }

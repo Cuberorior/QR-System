@@ -23,7 +23,7 @@ router.post("/verify", verificationRateLimit, async (req, res) => {
   const { siteCode, employeeCode, accessCode, verificationToken } = parsed.data;
 
   try {
-    const site = await prisma.constructionSite.findUnique({ where: { siteCode }, select: { id: true, siteCode: true, isActive: true, geofencingEnabled: true } });
+    const site = await prisma.constructionSite.findFirst({ where: { siteCode, deletedAt: null }, select: { id: true, siteCode: true, isActive: true, geofencingEnabled: true } });
     if (!site || !site.isActive) return res.status(404).json({ success: false, message: "Construction site not found or inactive." });
 
     const employee = await prisma.employee.findFirst({ where: { employeeCode, siteId: site.id, archivedAt: null }, select: { id: true, employeeCode: true, fullName: true, accessCodeHash: true, isActive: true, siteId: true } });

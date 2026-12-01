@@ -38,8 +38,8 @@ router.post("/verify", verificationRateLimit, async (req, res) => {
   const { siteCode, latitude, longitude, accuracy, action } = parsed.data;
 
   try {
-    const site = await prisma.constructionSite.findUnique({
-      where: { siteCode },
+    const site = await prisma.constructionSite.findFirst({
+      where: { siteCode, deletedAt: null },
       select: { id: true, isActive: true, geofencingEnabled: true, latitude: true, longitude: true, geofenceRadius: true },
     });
 

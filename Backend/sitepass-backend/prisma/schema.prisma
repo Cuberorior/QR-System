@@ -17,15 +17,19 @@ model ConstructionSite {
   geofenceRadius    Int      @default(100)
   geofencingEnabled Boolean  @default(true)
   isActive          Boolean  @default(true)
+  deletedAt         DateTime?
   createdAt         DateTime @default(now())
   updatedAt         DateTime @updatedAt
 
   employees            Employee[]
+  employeeAccesses     EmployeeSiteAccess[]
   attendanceRecords    AttendanceRecord[]
   visitorVisits        VisitorVisit[]
   verificationSessions VerificationSession[]
   adminAssignments     AdminSiteAssignment[]
   safetyDeclarations   SafetyDeclaration[]
+
+  @@index([deletedAt])
 }
 
 enum AdminRole {
@@ -84,13 +88,14 @@ model Employee {
   phone          String?
   address        String?  @db.VarChar(500)
   accessCodeHash String
-  siteId         String
+  siteId         String?
   isActive       Boolean  @default(true)
   archivedAt     DateTime?
   createdAt      DateTime @default(now())
   updatedAt      DateTime @updatedAt
 
-  site              ConstructionSite   @relation(fields: [siteId], references: [id])
+  site              ConstructionSite?  @relation(fields: [siteId], references: [id])
+  siteAccesses       EmployeeSiteAccess[]
   attendanceRecords AttendanceRecord[]
   emailDeliveries   EmailDelivery[]
   creationRequest   EmployeeCreationRequest?
@@ -99,6 +104,24 @@ model Employee {
 
   @@index([siteId])
   @@index([siteId, archivedAt])
+}
+
+model EmployeeSiteAccess {
+  id         String   @id @default(cuid())
+  employeeId String
+  siteId     String
+  startsAt   DateTime @default(now())
+  endsAt     DateTime?
+  revokedAt  DateTime?
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  employee Employee         @relation(fields: [employeeId], references: [id])
+  site     ConstructionSite @relation(fields: [siteId], references: [id])
+
+  @@unique([employeeId, siteId])
+  @@index([siteId, revokedAt])
+  @@index([employeeId, revokedAt])
 }
 
 model EmployeeDocument {

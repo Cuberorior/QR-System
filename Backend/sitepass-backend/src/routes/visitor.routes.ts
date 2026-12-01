@@ -12,7 +12,7 @@ const registrationSchema = z.object({ siteCode: z.string().trim().min(1).max(100
 const visitActionSchema = z.object({ siteCode: z.string().trim().min(1).max(100), visitorToken: z.string().min(20).max(512), verificationToken: z.string().min(1).max(512).optional() });
 const actionLimit = rateLimit({ windowMs: 15 * 60 * 1000, limit: 20, standardHeaders: "draft-8", legacyHeaders: false, message: { success: false, message: "Too many visitor verification attempts." } });
 
-async function findSite(siteCode: string) { return prisma.constructionSite.findUnique({ where: { siteCode }, select: { id: true, siteCode: true, isActive: true, geofencingEnabled: true } }); }
+async function findSite(siteCode: string) { return prisma.constructionSite.findFirst({ where: { siteCode, deletedAt: null }, select: { id: true, siteCode: true, isActive: true, geofencingEnabled: true } }); }
 async function validateGpsSession(tx: any, siteId: string, verificationToken: string) { const session = await tx.verificationSession.findFirst({ where: { siteId, tokenHash: hash(verificationToken), consumedAt: null, expiresAt: { gt: new Date() } } }); if (!session) return null; return session; }
 
 publicRouter.post("/register", actionLimit, async (req, res) => {
