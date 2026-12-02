@@ -116,6 +116,17 @@ export default function EmployeesManagement() {
     if (dialog !== 'create') return setEditConfirmation(true);
     persistEmployee(data);
   };
+  const confirmEdit = () => {
+    const { errors, data } = validateEmployeeForm(form, sites, true);
+    if (Object.keys(errors).length || !data) {
+      setSubmitted(true);
+      setEditConfirmation(false);
+      setFormError('Please correct the highlighted fields.');
+      return;
+    }
+    setEditConfirmation(false);
+    persistEmployee(data);
+  };
 
   const changeStatus = async (employee) => {
     try {
@@ -225,7 +236,7 @@ export default function EmployeesManagement() {
     </section>
 
     {dialog && <EmployeeDialog editing={dialog !== 'create'} sites={sites} form={form} setForm={setForm} submitted={submitted} error={formError} saving={saving} onClose={closeDialog} onSave={save} />}
-    {editConfirmation && <EditConfirmationDialog employee={dialog} saving={saving} onCancel={() => !saving && setEditConfirmation(false)} onConfirm={() => { const { data } = validateEmployeeForm(form, sites, true); setEditConfirmation(false); persistEmployee(data); }} />}
+    {editConfirmation && <EditConfirmationDialog employee={dialog} saving={saving} onCancel={() => !saving && setEditConfirmation(false)} onConfirm={confirmEdit} />}
     {deactivateTarget && <DeactivateEmployeeDialog employee={deactivateTarget} saving={deactivating} onCancel={() => !deactivating && setDeactivateTarget(null)} onConfirm={deactivate} />}
     {archiveTarget && <ArchiveDialog employee={archiveTarget} saving={archiving} onClose={() => !archiving && setArchiveTarget(null)} onConfirm={archive} />}
     {deleteTarget && <PermanentDeleteDialog employee={deleteTarget} saving={deleting} onClose={() => !deleting && setDeleteTarget(null)} onConfirm={permanentlyDelete} />}

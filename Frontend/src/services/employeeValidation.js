@@ -31,8 +31,8 @@ export const updateEmployeeSchema = z.object({ fullName: fullName.optional(), em
   .strict().refine(value => Object.keys(value).length > 0, 'Provide at least one employee field to update.');
 
 export function validateEmployeeForm(form, sites, editing) {
-  const { isActive, ...fields } = form;
-  const result = (editing ? updateEmployeeSchema : createEmployeeSchema).safeParse(editing ? { ...fields, primarySiteCode: form.siteCode || null } : fields);
+  const { isActive, siteCode, ...fields } = form;
+  const result = (editing ? updateEmployeeSchema : createEmployeeSchema).safeParse(editing ? { ...fields, primarySiteCode: siteCode || null } : { ...fields, siteCode });
   const errors = {};
   if (!result.success) for (const issue of result.error.issues) {
     const field = issue.path[0];
@@ -42,8 +42,8 @@ export function validateEmployeeForm(form, sites, editing) {
     errors.siteCode = 'Choose an active construction site.';
   }
   if (!editing && form.siteCodes !== undefined && !form.siteCodes.length) errors.siteCodes = 'Choose at least one construction site.';
-  if (form.siteCodes !== undefined && form.siteCode && !form.siteCodes.includes(form.siteCode)) errors.siteCodes = 'The primary construction site must remain selected.';
-  if (editing && !form.siteCode && form.siteCodes?.length) errors.siteCode = 'Choose a primary construction site before granting site access.';
+  if (form.siteCodes !== undefined && siteCode && !form.siteCodes.includes(siteCode)) errors.siteCodes = 'The primary construction site must remain selected.';
+  if (editing && !siteCode && form.siteCodes?.length) errors.siteCode = 'Choose a primary construction site before granting site access.';
   if (!editing && form.siteCodes?.some(code => !sites.some(site => site.siteCode === code && site.isActive))) errors.siteCodes = 'Choose only active construction sites.';
-  return { errors, data: result.success ? { ...result.data, ...(editing ? { primarySiteCode: form.siteCode || null } : {}), siteCodes: form.siteCodes?.length ? form.siteCodes : [form.siteCode].filter(Boolean), phone: normalizeInternationalPhone(result.data.phone) || '' } : null };
+  return { errors, data: result.success ? { ...result.data, ...(editing ? { primarySiteCode: siteCode || null } : {}), siteCodes: form.siteCodes?.length ? form.siteCodes : [siteCode].filter(Boolean), phone: normalizeInternationalPhone(result.data.phone) || '' } : null };
 }
